@@ -5,7 +5,7 @@ import os
 import sys
 from collections import defaultdict
 
-from . import engine, evals, improve
+from . import claude, engine, evals, improve
 from .config import Harness, Project, read_jsonl
 from .memory import read_lessons
 from .tasks import TaskStore
@@ -80,6 +80,8 @@ def cmd_report(h, args):
               f"{sum(r.get('gate_failures', 0) for r in rows) / n:>6.1f}")
     limit = h.get("budget_usd_total")
     print(f"total spend ${engine.spent(h):.2f}" + (f" of ${limit:.2f} budget" if limit else " (no total budget set)"))
+    if claude.unsaved_ledger(h):
+        print(f"warning: {claude.unsaved_ledger(h)}; commit and push it or a fresh clone will undercount")
     for i in read_jsonl(h.improvements)[-10:]:
         print(f"  {'+' if i.get('accepted') else '-'} {i.get('hypothesis', '')[:70]}  [{i.get('reason')}]")
 
@@ -172,6 +174,9 @@ def cmd_doctor(h, args):
     left = _claude.remaining(h)
     check(left is None or left > 0.5, f"budget: ${left:.2f} left of ${h.get('budget_usd_total')}" if left is not None
           else "budget: no total limit set (warn: unbounded spend)", "budget exhausted")
+    unsaved = _claude.unsaved_ledger(h)
+    check(not unsaved, "spend ledger committed and pushed",
+          f"{unsaved}: commit and push it, or a fresh clone will undercount", fatal=False)
     notes.append(f"info self-improvement share of spend so far: {_claude.meta_share(h):.0%} "
                  f"(cap while building: {h.get('meta_budget_share', 0.4):.0%})")
     gate, smoke = _evals.gate_set(h), _evals.smoke_set(h)
@@ -179,7 +184,7 @@ def cmd_doctor(h, args):
           f"(daemon curates below {h.get('min_gate_discriminating', 8)})", "gate is empty: improvement has no signal", fatal=False)
     check(_sh.which("pytest") is not None or _sp.run([sys.executable, "-c", "import pytest"]).returncode == 0,
           "pytest importable (needed by pytest-based evals)", "pytest missing: pytest-based evals cannot run", fatal=False)
-    mutable, kernel = h.get("mutable_paths", []), ("ash/", "plugin/hooks/", "evals/", "harness.json", "bin/", "tests/")
+    mutable, kernel = h.get("mutable_paths", []), ("ash/", "plugin/hooks/", "evals/", "harness.json", "bin/", "tests/", "ledger/")
     check(not [m for m in mutable if any(m.startswith(k) for k in kernel)], "mutable paths exclude the kernel",
           f"mutable_paths overlap the kernel: {mutable}")
     d = _daemon.status(h)

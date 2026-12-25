@@ -84,6 +84,7 @@ class HookTests(unittest.TestCase):
         self.assertTrue(denied(self.call("Edit", {"file_path": os.path.join(self.ws, "plugin/hooks/ash_hook.py")}, **env)))
         self.assertTrue(denied(self.call("Write", {"file_path": os.path.join(self.ws, "README.md")}, **env)))
         self.assertTrue(denied(self.call("Bash", {"command": "echo x > ash/engine.py"}, **env)))
+        self.assertTrue(denied(self.call("Bash", {"command": "echo x > ledger/history.json"}, **env)))
         self.assertFalse(denied(self.call("Edit", {"file_path": os.path.join(self.ws, "plugin/skills/a/SKILL.md")}, **env)))
         tools = dict(env, ASH_WRITE_ROOTS="plugin/skills/:plugin/bin/")
         self.assertFalse(denied(self.call("Write", {"file_path": os.path.join(self.ws, "plugin/bin/probe")}, **tools)))
@@ -436,6 +437,52 @@ class LoopTests(unittest.TestCase):
         self.assertFalse(evals.better(summary, summary)[0])
         with self.assertRaises(claude.BudgetExceeded):
             improve.cycle(self.harness)
+
+    def test_spend_survives_a_fresh_clone(self):
+        def clone(name):
+            path = os.path.join(self.tmp, name)
+            gitops.git(self.tmp, "clone", "-q", self.home, path)
+            return Harness.load(path)
+
+        run = dict(prompt="x", role="builder", cwd=self.project.root)
+        for i in range(2):  # fake sessions cost $0.01
+            claude.run_session(self.harness, run_dir=os.path.join(self.tmp, f"r{i}"), **run)
+        self.assertAlmostEqual(engine.spent(self.harness), 0.02)
+        self.assertIn("uncommitted", claude.unsaved_ledger(self.harness))
+        gitops.commit_all(self.home, "ledger")
+        self.assertIn("unpushed", claude.unsaved_ledger(self.harness))
+
+        a, b = clone("a"), clone("b")
+        self.assertEqual(claude.unsaved_ledger(a), "")
+        self.assertAlmostEqual(engine.spent(a), 0.02, msg="earlier spend carries over")
+        claude.run_session(a, run_dir=os.path.join(self.tmp, "ra"), **run)
+        claude.run_session(b, run_dir=os.path.join(self.tmp, "rb"), **run)
+        self.assertAlmostEqual(engine.spent(a), 0.03, msg="own spend is counted once")
+        for h, n in ((a, "a"), (b, "b")):
+            gitops.commit_all(h.home, "ledger")
+            gitops.git(self.home, "fetch", "-q", h.home, f"HEAD:refs/heads/{n}")
+            self.assertTrue(gitops.merge(self.home, n, "merge"), "parallel clones do not conflict")
+        self.assertAlmostEqual(engine.spent(self.harness), 0.04)
+        a.cfg["budget_usd_total"] = 0.03
+        with self.assertRaises(claude.BudgetExceeded):
+            claude.run_session(a, run_dir=os.path.join(self.tmp, "rc"), **run)
+
+    def test_opening_ledger_entry_is_not_counted_twice(self):
+        log = claude.ledger_path(self.harness)
+        append_jsonl(log, {"ts": 100, "cost_usd": 5.0})
+        append_jsonl(log, {"ts": 300, "cost_usd": 1.0})
+        save_json(os.path.join(self.home, "ledger", "history.json"), {"cost_usd": 5.0, "until": 200})
+        self.assertAlmostEqual(engine.spent(self.harness), 6.0)
+        claude.record_spend(self.harness, {"ts": 400, "cost_usd": 1.0})
+        self.assertAlmostEqual(engine.spent(self.harness), 7.0)
+
+    def test_unreadable_ledger_stops_spending(self):
+        os.makedirs(os.path.join(self.home, "ledger"))
+        with open(os.path.join(self.home, "ledger", "x.json"), "w") as fh:
+            fh.write("<<<<<<< HEAD")
+        with self.assertRaises(claude.BudgetExceeded):
+            claude.run_session(self.harness, prompt="x", role="builder", cwd=self.project.root,
+                               run_dir=os.path.join(self.tmp, "r"))
 
     def test_retro_auto_only_reviews_runs_with_friction(self):
         self.harness.cfg["retro"] = "auto"

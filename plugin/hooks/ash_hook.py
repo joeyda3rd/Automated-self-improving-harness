@@ -26,7 +26,7 @@ import subprocess
 import sys
 import time
 
-KERNEL_PARTS = ("ash/", "plugin/hooks/", "evals/", "harness.json", "bin/", "tests/")
+KERNEL_PARTS = ("ash/", "plugin/hooks/", "evals/", "harness.json", "bin/", "tests/", "ledger/")
 
 DANGEROUS_BASH = [
     (r"\brm\s+-[a-zA-Z]*r[a-zA-Z]*f?\s+(/|~|\$HOME)(\s|$)", "recursive delete of / or home"),
@@ -178,7 +178,7 @@ def guard(event):
             for pattern, why in DANGEROUS_BASH:
                 if re.search(pattern, command):
                     return _deny(f"blocked command ({why})")
-            if env("ASH_ROLE") == "improver" and re.search(r"(>|\btee\b|\bmv\b|\bcp\b|\bsed\s+-i).*\b(ash/|plugin/hooks/|evals/|harness\.json)", command):
+            if env("ASH_ROLE") == "improver" and re.search(r"(>|\btee\b|\bmv\b|\bcp\b|\bsed\s+-i).*\b(ash/|plugin/hooks/|evals/|ledger/|harness\.json)", command):
                 return _deny("shell writes to the kernel are not allowed for improvement runs")
         return None
     path = tin.get("file_path") or tin.get("notebook_path")

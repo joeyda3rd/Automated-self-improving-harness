@@ -1,4 +1,5 @@
 """Run one headless Claude Code session (`claude -p`) with the ASH plugin loaded."""
+import fcntl
 import json
 import os
 import re
@@ -84,8 +85,78 @@ def ledger_path(harness):
     return os.path.join(harness.state, "spend.jsonl")
 
 
+def carried_dir(harness):
+    return os.path.join(harness.home, "ledger")
+
+
+def _ledger_id(harness):
+    try:
+        with open(os.path.join(harness.state, "ledger_id"), encoding="utf-8") as fh:
+            return fh.read().strip()
+    except OSError:
+        return ""
+
+
+def carried(harness):
+    """{file stem: totals} from ledger/, the git-tracked record that lets the budget survive a fresh clone.
+
+    state/ is not in git, so each checkout also keeps its running total in ledger/<random id>.json:
+    one file per checkout, so parallel clones never conflict. An unreadable file stops all spending
+    rather than counting as $0.
+    """
+    out = {}
+    try:
+        names = sorted(n for n in os.listdir(carried_dir(harness)) if n.endswith(".json"))
+    except FileNotFoundError:
+        return out
+    for name in names:
+        try:
+            with open(os.path.join(carried_dir(harness), name), encoding="utf-8") as fh:
+                entry = json.load(fh)
+            out[name[:-5]] = dict(entry, cost_usd=float(entry["cost_usd"]), until=float(entry.get("until") or 0))
+        except (OSError, ValueError, TypeError, KeyError) as exc:
+            raise BudgetExceeded(f"cannot read ledger/{name}, so total spend is unknown: {exc!r}")
+    return out
+
+
 def spent(harness):
-    """Dollars spent by every session the harness has launched (builds, plans, retros, evals, improvements)."""
+    """Dollars spent by every session the harness has launched, in this checkout and in earlier ones."""
+    entries = carried(harness)
+    own = entries.pop(_ledger_id(harness), {"cost_usd": 0.0})
+    # an opening entry (`until`) already includes everything logged up to that time
+    until = max((e["until"] for e in entries.values()), default=0)
+    local = max(own["cost_usd"], _local_spend(harness, until))
+    return round(sum(e["cost_usd"] for e in entries.values()) + local, 4)
+
+
+def record_spend(harness, record):
+    """Log one session in state/spend.jsonl and update this checkout's total in ledger/."""
+    os.makedirs(harness.state, exist_ok=True)
+    with open(os.path.join(harness.state, "ledger.lock"), "a") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)  # parallel sessions, and other ash processes in this checkout
+        _local_spend(harness)  # backfill the log before adding to it
+        append_jsonl(ledger_path(harness), record)
+        if not _ledger_id(harness):
+            with open(os.path.join(harness.state, "ledger_id"), "w", encoding="utf-8") as fh:
+                fh.write(uuid.uuid4().hex[:12])
+        until = max((e["until"] for e in carried(harness).values()), default=0)
+        save_json(os.path.join(carried_dir(harness), _ledger_id(harness) + ".json"),
+                  {"cost_usd": _local_spend(harness, until)})
+
+
+def unsaved_ledger(harness):
+    """Why a fresh clone would miss some of this checkout's spend, or "" when it is committed and pushed."""
+    def git(*args):
+        return subprocess.run(["git", *args], cwd=harness.home, capture_output=True, text=True)
+    if git("status", "--porcelain", "--", "ledger").stdout.strip():
+        return "ledger/ has uncommitted spend"
+    if _ledger_id(harness) and git("log", "--format=%h", "HEAD", "--not", "--remotes", "--", "ledger").stdout.strip():
+        return "ledger/ has unpushed spend"
+    return ""
+
+
+def _local_spend(harness, since=0):
+    """Dollars logged in this checkout's state/spend.jsonl after `since`."""
     path = ledger_path(harness)
     if not os.path.exists(path):  # first use: backfill from the per-run session logs
         import glob
@@ -96,7 +167,7 @@ def spent(harness):
         if not os.path.exists(path):
             os.makedirs(os.path.dirname(path), exist_ok=True)
             open(path, "a").close()
-    return round(sum(r.get("cost_usd", 0) for r in read_jsonl(path)), 4)
+    return round(sum(r.get("cost_usd", 0) for r in read_jsonl(path) if not r.get("ts") or r["ts"] > since), 4)
 
 
 _reserved = 0.0  # dollars promised to sessions still running in this process (parallel evals)
@@ -107,7 +178,7 @@ META_ROLES = {"improver", "reporter", "auditor", "eval"}
 
 
 def meta_share(harness):
-    """Fraction of all spend that went to self-improvement work (benchmarks, proposals, curation)
+    """Fraction of this checkout's spend that went to self-improvement work (benchmarks, proposals, curation)
     rather than to building assigned software."""
     rows = read_jsonl(ledger_path(harness))
     total = sum(r.get("cost_usd", 0) for r in rows)
@@ -252,9 +323,7 @@ def _run_session(harness, *, prompt, role, cwd, run_dir, schema, plugin_dir, res
         seconds=seconds,
         error="" if code == 0 else (stderr or "")[-2000:],
     )
-    spent(harness)  # make sure the ledger exists (and is backfilled) before adding to it
-    append_jsonl(ledger_path(harness), {"ts": started, "role": role, "cost_usd": result.cost_usd,
-                                        "run_dir": run_dir})
+    record_spend(harness, {"ts": started, "role": role, "cost_usd": result.cost_usd, "run_dir": run_dir})
     append_jsonl(os.path.join(run_dir, "sessions.jsonl"), {
         "ts": started, "role": role, "session_id": result.session_id, "resumed": bool(resume),
         "ok": result.ok, "cost_usd": result.cost_usd, "turns": result.turns,

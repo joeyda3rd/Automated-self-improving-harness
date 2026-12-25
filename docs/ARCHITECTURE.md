@@ -14,7 +14,7 @@ How the design was checked against Claude Code's real behaviour and against prio
 
 | | Kernel (immutable to the harness) | Genome (evolved by the harness) |
 |---|---|---|
-| What | `ash/` orchestrator, `plugin/hooks/` guardrails and gates, `evals/` benchmark, `harness.json`, `bin/`, `tests/` | `plugin/roles/` session personas, `plugin/skills/` procedures, `plugin/agents/` subagents, `plugin/bin/` builder tools (prior work found the biggest gains in tooling), `docs/` |
+| What | `ash/` orchestrator, `plugin/hooks/` guardrails and gates, `evals/` benchmark, `harness.json`, `bin/`, `tests/`, `ledger/` | `plugin/roles/` session personas, `plugin/skills/` procedures, `plugin/agents/` subagents, `plugin/bin/` builder tools (prior work found the biggest gains in tooling), `docs/` |
 | Changed by | humans | the improvement loop, behind the eval gate |
 | Enforced by | the PreToolUse guard (denies edits and shell writes), the post-hoc diff check in `improve.py`, and hidden evals | - |
 
@@ -120,7 +120,7 @@ The improvement loop is only as good as its yardstick, and a yardstick stops wor
 ## Safety and failure containment
 
 - **Kill switches**: `ash pause` (writes `state/STOP`, so the loop stops after the current task); a circuit breaker after `max_consecutive_failures` writes `state/PAUSED` and refuses to restart until `ash resume`.
-- **Budgets**: per session, per eval task, per improvement attempt, and a lifetime total. Every session is recorded in `state/spend.jsonl`. Eval sessions run `eval_workers` at a time, and each reserves its per-session cap before starting, so concurrent sessions cannot overshoot the total together.
+- **Budgets**: per session, per eval task, per improvement attempt, and a lifetime total. Every session is recorded in `state/spend.jsonl`, and each checkout's total in the git-tracked `ledger/`, so a fresh clone does not start again from $0 once that is pushed. Eval sessions run `eval_workers` at a time, and each reserves its per-session cap before starting, so concurrent sessions cannot overshoot the total together.
 - **Crash recovery**: tasks left `active` by a crash go back to `pending` on the next start. Orchestrator exceptions are caught per task.
 - **No reward hacking by construction**: the verification command, eval checks and gate logic live in the kernel. Eval checks are hidden from every agent role. The orchestrator re-verifies independently instead of trusting `status: done`.
 - **Blast radius**: sessions write only inside their worktree (and `/tmp`), cannot push, cannot touch `.ash/` state (except `notes.md`), and cannot modify the harness while building a project.

@@ -35,7 +35,8 @@ Every iteration, in this order:
 | `ash lessons` | what the fast loop has learned |
 | `ash improve --list` | archived near-miss candidates (`ash improve --retry ID` re-tests one) |
 | `state/daemon.log` | daemon output |
-| `state/spend.jsonl` | every session's cost |
+| `state/spend.jsonl` | every session's cost in this checkout |
+| `ledger/` | total spend per checkout, tracked in git |
 
 ## Stop and recover
 
@@ -43,6 +44,8 @@ Every iteration, in this order:
 - `ash pause` / `ash resume`: halt or clear a halt (also clears the circuit breaker).
 - **Container restarts are safe.** The lock dies with the process, interrupted baselines resume from saved runs, and tasks left `active` go back to the queue.
 - **Budget:** `budget_usd_total` is a hard ceiling. No session starts once it is reached, and concurrent eval sessions reserve their caps up front.
+- **Budget across clones:** `state/` is not in git, so each checkout also writes its total to `ledger/<id>.json`, and the ceiling counts all of them. The harness never pushes: after real runs, commit and push `ledger/` yourself. `ash doctor` and `ash report` warn when you have not. Clones running at the same time do not see each other's spend until it is pushed and pulled.
+- **Forks:** delete `ledger/*.json` once, before your first run, to start from $0.
 
 ## Tune
 

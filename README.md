@@ -106,7 +106,7 @@ pip install -e .            # or: export PATH="$PWD/bin:$PATH"
 ash doctor                  # pre-flight: CLI, git, budget, gate, kernel/genome split
 ```
 
-Set a spending ceiling in `harness.json` (`budget_usd_total`), then:
+Set a spending ceiling in `harness.json` (`budget_usd_total`). The repo's own past spend is recorded in `ledger/` and counts toward it, so in your own copy delete `ledger/*.json` first. Then:
 
 ```bash
 ash -C ~/code/myapp init --verify "npm test"            # any git repo, or an empty directory
@@ -204,6 +204,7 @@ ash/prompts/         reporter and auditor prompts (kernel: they write and grade 
 plugin/              the Claude Code plugin every session loads
   hooks/             guard, gate, telemetry, transcript capture (kernel)
   roles/ skills/ agents/ bin/   the genome the harness evolves
+ledger/              total spend per checkout, tracked so the budget survives a fresh clone (kernel)
 evals/               benchmark: tasks/, gate.json, sources.json, prepare/ (kernel)
 mods/harness-console/  Claude Code mod: /ash pane and status line
 tests/               offline test suite (fake claude binary) and eval validator

@@ -6,7 +6,7 @@ Thanks for helping. ASH changes itself, so contributions follow a few rules that
 
 | Kernel (humans change it) | Genome (the harness evolves it) |
 |---|---|
-| `ash/` orchestrator, `ash/prompts/` (reporter, auditor), `plugin/hooks/`, `evals/`, `harness.json`, `bin/`, `tests/` | `plugin/roles/`, `plugin/skills/`, `plugin/agents/`, `plugin/bin/`, `docs/` |
+| `ash/` orchestrator, `ash/prompts/` (reporter, auditor), `plugin/hooks/`, `evals/`, `harness.json`, `bin/`, `tests/`, `ledger/` | `plugin/roles/`, `plugin/skills/`, `plugin/agents/`, `plugin/bin/`, `docs/` |
 
 The kernel decides what counts as done, what is allowed, and whether a self-modification is kept. Never let a genome change weaken it. If you change a kernel rule, keep these three in agreement: `KERNEL_PARTS` in `plugin/hooks/ash_hook.py`, `mutable_paths` in `harness.json`, and the table above.
 
